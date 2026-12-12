@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A wind tunnel on my laptop</title>
+<meta name="claude:search" content="An interactive 2D wind tunnel that simulates real airflow live in the browser. Pick a wing, a car, a ball or a flat plate, or draw your own shape, then change the wind speed and the wing's angle to watch swirling wakes form and see lift and drag update. Dark background with glowing speed colours and white smoke lines, plus a lift-curve experiment. Also called a CFD or fluid dynamics simulator, airfoil or aerodynamics demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07090d;--panel:#0f131a;--line:#222a36;--ink:#e9edf3;--mute:#9aa6b6;--cyan:#5fd6ff;--pink:#ff5fa2}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;line-height:1.05;margin:0}
+a{color:var(--cyan)}
+button,input{font:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:28px 0 16px}
+header h1{font-size:clamp(30px,4.6vw,50px);font-weight:800}
+header h1 span{color:var(--cyan)}
+header p{margin:10px 0 0;color:var(--mute);max-width:68ch}
+</style>
+<header class="wrap">
+  <h1>A <span>wind tunnel</span> on my laptop</h1>
+  <p>Real airflow, simulated live: about 64,000 tiny cells of air pushing on each other thousands of times a second. Pick a shape or draw your own, change the wind and the angle, and watch what the air does.</p>
+</header>
+
+<style>
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+@media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}}
+.tunnel{position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#05070a;aspect-ratio:400/160}
+.tunnel canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.tunnel.drawing canvas{cursor:crosshair}
+.wind{position:absolute;left:12px;top:8px;color:#ffffffb0;font-size:13px;pointer-events:none}
+.readout{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:12px}
+.readout div{background:var(--panel);padding:12px 14px}
+.readout b{display:block;font:800 26px/1.1 Archivo,sans-serif}
+.readout span{color:var(--mute);font-size:13px}
+@media(max-width:600px){.readout{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.spark{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.spark p{margin:0 0 6px;font-size:13px;color:var(--mute)}
+.spark svg{display:block;width:100%;height:60px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h3{font-size:15px;font-weight:700;margin:4px 0 10px;color:var(--mute)}
+.shapes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.btn{min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:#161c26;color:var(--ink);cursor:pointer}
+.btn:hover{border-color:#3a4658}
+.btn.on{border-color:var(--cyan);background:#10242e}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.slider{margin-bottom:14px}
+.slider label{display:flex;justify-content:space-between;font-size:14px;margin-bottom:2px}
+.slider output{color:var(--cyan);font-weight:600}
+input[type=range]{width:100%;height:32px;accent-color:var(--cyan)}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+.seg .btn{padding:6px 4px;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.row .btn{flex:1 1 auto}
+.check{display:flex;align-items:center;gap:8px;min-height:36px;font-size:14px;cursor:pointer;margin-bottom:8px}
+.check input{width:18px;height:18px;accent-color:var(--cyan)}
+.drawrow{display:none;gap:8px;margin-bottom:16px}
+.drawrow.show{display:flex}
+.drawrow .btn{flex:1}
+.note{color:var(--mute);font-size:13px;margin:8px 0 0}
+</style>
+<main class="wrap stage">
+  <div>
+    <div class="tunnel" id="tunnel">
+      <canvas id="flow" aria-label="Live airflow simulation"></canvas>
+      <canvas id="smoke" aria-hidden="true"></canvas>
+      <span class="wind">Wind →</span>
+    </div>
+    <div class="readout">
+      <div><b id="cl">–</b><span>Lift coefficient</span></div>
+      <div><b id="cd">–</b><span>Drag coefficient</span></div>
+      <div><b id="ld">–</b><span>Lift ÷ drag</span></div>
+      <div><b id="re">–</b><span>Reynolds number</span></div>
+    </div>
+    <div class="spark"><p id="sparkt">Lift over time (settling…)</p><svg id="spark" viewBox="0 0 400 60" preserveAspectRatio="none"></svg></div>
+  </div>
+
+  <aside class="panel">
+    <h3>Shape</h3>
+    <div class="shapes" id="shapes">
+      <button class="btn on" data-s="wing">Wing</button>
+      <button class="btn" data-s="car">Car</button>
+      <button class="btn" data-s="ball">Ping-pong ball</button>
+      <button class="btn" data-s="plate">Flat plate</button>
+      <button class="btn" data-s="draw" style="grid-column:1/-1">Draw your own</button>
+    </div>
+    <div class="drawrow" id="drawrow">
+      <button class="btn on" id="pen">Draw</button>
+      <button class="btn" id="eraser">Erase</button>
+      <button class="btn" id="wipe">Clear</button>
+    </div>
+    <div class="slider" id="aoabox"><label for="aoa">Angle of attack<output id="aoav"></output></label><input type="range" id="aoa" min="-6" max="30" step="1" value="8"></div>
+    <div class="slider"><label for="spd">Wind speed<output id="spdv"></output></label><input type="range" id="spd" min="0.05" max="0.13" step="0.01" value="0.1"></div>
+    <h3>Colour the air by</h3>
+    <div class="seg" id="modes">
+      <button class="btn on" data-m="speed">Speed</button>
+      <button class="btn" data-m="curl">Swirl</button>
+      <button class="btn" data-m="press">Pressure</button>
+    </div>
+    <label class="check"><input type="checkbox" id="smokeOn" checked>Smoke lines</label>
+    <div class="row">
+      <button class="btn" id="pause">Pause</button>
+      <button class="btn" id="restart">Restart flow</button>
+    </div>
+    <p class="note" id="status"></p>
+  </aside>
+</main>
+
+<style>
+section{padding:56px 0 8px}
+section h2{font-size:clamp(26px,3.4vw,38px);font-weight:800;margin-bottom:22px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.step{border-top:2px solid var(--line);padding-top:14px}
+.step.key{border-color:var(--cyan)}
+.step h3{font-size:20px;margin-bottom:8px}
+.step p{margin:0;color:#c8d0db}
+.step .btn{margin-top:12px}
+</style>
+<section class="wrap">
+  <h2>What to look for</h2>
+  <div class="steps">
+    <div class="step"><h3>The wing turns the air</h3><p>Air going over the curved top speeds up (brighter colour) and its pressure drops, while air underneath slows down and pushes up. The wing also bends the flow downwards behind it. Pushing air down is what pushes the wing up.</p><button class="btn" data-go="wing8">Wing at 8°</button></div>
+    <div class="step key"><h3>Too steep, and the flow lets go</h3><p>Tilt the wing past about 15° and the air can't follow the top surface any more. It breaks away into big swirls that roll off the back. Drag shoots up while lift stops keeping pace. That's the start of a stall, the reason planes can't just keep pitching up.</p><button class="btn" data-go="wing22">Wing at 22°</button></div>
+    <div class="step"><h3>Round things shed vortices</h3><p>Behind the ball, swirls peel off one side, then the other, in a regular pattern called a von Kármán vortex street. It's the same effect that makes power lines hum in the wind. Switch to "Swirl" colouring to see it clearly.</p><button class="btn" data-go="ball">Ball, swirl view</button></div>
+    <div class="step"><h3>Shape matters more than size</h3><p>The flat plate and the wing have about the same length, but the plate makes far more drag for the lift it gives. The wing's rounded nose and thin tail let the air flow round it smoothly.</p><button class="btn" data-go="plate">Flat plate at 8°</button></div>
+  </div>
+</section>
+
+<style>
+.exp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:800px){.exp{grid-template-columns:minmax(0,1fr)}}
+.chart{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.chart h3{font-size:17px;margin-bottom:8px}
+.chart svg{display:block;width:100%;height:220px}
+.prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin:12px 0}
+.prog i{display:block;height:100%;width:0;background:var(--cyan);transition:width .3s}
+.expbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:12px}
+.expbar p{margin:0;color:var(--mute)}
+</style>
+<section class="wrap" id="experiment">
+  <h2>Experiment: find the best angle</h2>
+  <div class="expbar">
+    <button class="btn on" id="sweep">Run the experiment (about 1–2 minutes)</button>
+    <p id="sweept">Tilts the wing from 0° to 28°, lets the flow settle at each angle, and measures the average lift and drag.</p>
+  </div>
+  <div class="prog"><i id="progbar"></i></div>
+  <div class="exp">
+    <div class="chart"><h3>Lift coefficient vs angle</h3><svg id="chartL"></svg></div>
+    <div class="chart"><h3>Lift ÷ drag vs angle (efficiency)</h3><svg id="chartE"></svg></div>
+  </div>
+  <p class="note">Lift keeps rising with angle here, but efficiency peaks and then falls: past that point you pay more and more drag for each bit of extra lift. At full-size aircraft speeds, the lift itself also drops off sharply when a wing stalls.</p>
+</section>
+
+<style>
+.model{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:28px}
+.model p,.model li{color:#c8d0db}
+.model ul{padding-left:20px;margin:0}
+.eq{font:600 18px/1.4 Archivo,sans-serif;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
+footer{margin-top:56px;padding:22px 0 36px;border-top:1px solid var(--line);color:var(--mute);font-size:14px}
+</style>
+<section class="wrap">
+  <h2>How the simulation works</h2>
+  <div class="model">
+    <div>
+      <p>It uses the lattice Boltzmann method. Instead of solving the equations of fluid flow directly, the tunnel is split into a grid of 400 × 160 cells, and each cell keeps track of how much air is moving in each of 9 directions (still, the 4 sides and the 4 diagonals). Every time step, two things happen:</p>
+      <ul>
+        <li><b>Stream:</b> the air moving in each direction moves one cell over.</li>
+        <li><b>Collide:</b> inside each cell, the directions are nudged towards a balanced mix, which is how the air's viscosity (stickiness) comes in.</li>
+      </ul>
+      <p>Air that runs into the shape bounces straight back, which is what makes the air stick to its surface. Repeating this thousands of times produces real fluid behaviour: pressure, wakes and vortices.</p>
+    </div>
+    <div>
+      <p>The forces come from adding up the push of every bit of air that bounces off the shape. They're shown as coefficients, so they don't depend on the size of the shape:</p>
+      <div class="eq">C<sub>L</sub> = L ÷ (½ ρ U² c)</div>
+      <p>Here L is the lift force, ρ (rho) the density of the air, U the wind speed and c the chord, the length of the wing from nose to tail. The drag coefficient C<sub>D</sub> is the same with the drag force D in place of L.</p>
+      <div class="eq">Re = U c ÷ ν</div>
+      <p>The Reynolds number Re compares the air's momentum with its viscosity ν (nu). This tunnel runs at a few hundred, like a small insect flying. A real plane wing runs at millions, so its air is far more turbulent. That's why the numbers here are lower than a real wing's, and why stall is gentler.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="wrap">Made by Milo Delieuvin, built with Claude. A 2D simulation for learning: shapes are cross-sections and results are not real aircraft data.</footer>
+
+<script>
+{
+const EX = [0, 1, 0, -1, 0, 1, -1, -1, 1];
+const EY = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+const WT = [4 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 36, 1 / 36, 1 / 36, 1 / 36];
+const OPP = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+
+function makeSim(W, H) {
+  const N = W * H;
+  const f = [], g = [];
+  for (let i = 0; i < 9; i++) { f.push(new Float32Array(N)); g.push(new Float32Array(N)); }
+  const sim = { W, H, N, f, g, solid: new Uint8Array(N), rho: new Float32Array(N), ux: new Float32Array(N), uy: new Float32Array(N),
+    u0: 0.1, nu: 0.02, fx: 0, fy: 0 };
+  sim.reset = () => {
+    for (let k = 0; k < N; k++) setEq(sim, k, 1, sim.u0, 0);
+  };
+  sim.reset();
+  return sim;
+}
+
+function setEq(s, k, r, ux, uy) {
+  const u2 = 1.5 * (ux * ux + uy * uy);
+  for (let i = 0; i < 9; i++) {
+    const eu = EX[i] * ux + EY[i] * uy;
+    s.f[i][k] = WT[i] * r * (1 + 3 * eu + 4.5 * eu * eu - u2);
+  }
+  s.rho[k] = r; s.ux[k] = ux; s.uy[k] = uy;
+}
+
+// one collide + stream step, with bounce-back on solid cells and momentum-exchange force
+function step(s) {
+  const { W, H, f, g, solid, rho, ux, uy } = s;
+  const omega = 1 / (3 * s.nu + 0.5);
+  const f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3], f4 = f[4], f5 = f[5], f6 = f[6], f7 = f[7], f8 = f[8];
+  const g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3], g4 = g[4], g5 = g[5], g6 = g[6], g7 = g[7], g8 = g[8];
+  let Fx = 0, Fy = 0;
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const k = y * W + x;
+      if (solid[k]) continue;
+      const a0 = f0[k], a1 = f1[k], a2 = f2[k], a3 = f3[k], a4 = f4[k], a5 = f5[k], a6 = f6[k], a7 = f7[k], a8 = f8[k];
+      const r = a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8;
+      const vx = (a1 - a3 + a5 - a6 - a7 + a8) / r, vy = (a2 - a4 + a5 + a6 - a7 - a8) / r;
+      rho[k] = r; ux[k] = vx; uy[k] = vy;
+      const u2 = 1.5 * (vx * vx + vy * vy), r9 = omega * r / 9, r36 = omega * r / 36, om = 1 - omega;
+      const vxx = 4.5 * vx * vx, vyy = 4.5 * vy * vy, s1 = vx + vy, s2 = vx - vy, ss1 = 4.5 * s1 * s1, ss2 = 4.5 * s2 * s2;
+      g0[k] = om * a0 + 4 * r9 * (1 - u2);
+      let p, kn;
+      p = om * a1 + r9 * (1 + 3 * vx + vxx - u2); kn = k + 1; if (solid[kn]) { g3[k] = p; Fx += 2 * p; } else g1[kn] = p;
+      p = om * a2 + r9 * (1 + 3 * vy + vyy - u2); kn = k + W; if (solid[kn]) { g4[k] = p; Fy += 2 * p; } else g2[kn] = p;
+      p = om * a3 + r9 * (1 - 3 * vx + vxx - u2); kn = k - 1; if (solid[kn]) { g1[k] = p; Fx -= 2 * p; } else g3[kn] = p;
+      p = om * a4 + r9 * (1 - 3 * vy + vyy - u2); kn = k - W; if (solid[kn]) { g2[k] = p; Fy -= 2 * p; } else g4[kn] = p;
+      p = om * a5 + r36 * (1 + 3 * s1 + ss1 - u2); kn = k + W + 1; if (solid[kn]) { g7[k] = p; Fx += 2 * p; Fy += 2 * p; } else g5[kn] = p;
+      p = om * a6 + r36 * (1 - 3 * s2 + ss2 - u2); kn = k + W - 1; if (solid[kn]) { g8[k] = p; Fx -= 2 * p; Fy += 2 * p; } else g6[kn] = p;
+      p = om * a7 + r36 * (1 - 3 * s1 + ss1 - u2); kn = k - W - 1; if (solid[kn]) { g5[k] = p; Fx -= 2 * p; Fy -= 2 * p; } else g7[kn] = p;
+      p = om * a8 + r36 * (1 + 3 * s2 + ss2 - u2); kn = k - W + 1; if (solid[kn]) { g6[k] = p; Fx += 2 * p; Fy -= 2 * p; } else g8[kn] = p;
+    }
+  }
+  // edge cells hold fixed wind: stream their populations into the interior
+  const edge = k => { const x = k % W, y = (k - x) / W;
+    for (let i = 1; i < 9; i++) { const xn = x + EX[i], yn = y + EY[i];
+      if (xn < 1 || xn > W - 2 || yn < 1 || yn > H - 2) continue; const kn = yn * W + xn; if (!solid[kn]) g[i][kn] = f[i][k]; } };
+  for (let y = 0; y < H; y++) { edge(y * W); edge(y * W + W - 1); }
+  for (let x = 1; x < W - 1; x++) { edge(x); edge((H - 1) * W + x); }
+  for (let i = 0; i < 9; i++) { const t = f[i]; f[i] = g[i]; g[i] = t; }
+  // edges: incoming wind on the left, top and bottom; open outlet on the right (copied from the column before)
+  for (let y = 0; y < H; y++) {
+    setEq(s, y * W, 1, s.u0, 0);
+    const k = y * W + W - 1, kp = k - 1;
+    for (let i = 0; i < 9; i++) f[i][k] = f[i][kp];
+  }
+  for (let x = 0; x < W; x++) { setEq(s, x, 1, s.u0, 0); setEq(s, (H - 1) * W + x, 1, s.u0, 0); }
+  s.fx = Fx; s.fy = Fy;
+}
+
+// ---------- shapes ----------
+function polyFill(s, pts) {
+  const { W, H, solid } = s;
+  let minY = Infinity, maxY = -Infinity;
+  for (const p of pts) { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
+  for (let y = Math.max(1, Math.floor(minY)); y <= Math.min(H - 2, Math.ceil(maxY)); y++) {
+    const xs = [];
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[j];
+      if ((y1 > y + 0.5) !== (y2 > y + 0.5)) xs.push(x1 + (y + 0.5 - y1) / (y2 - y1) * (x2 - x1));
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2)
+      for (let x = Math.max(1, Math.ceil(xs[i] - 0.5)); x <= Math.min(W - 2, Math.floor(xs[i + 1] - 0.5)); x++) solid[y * W + x] = 1;
+  }
+}
+
+function naca(m, p, t, chord, n = 80) {
+  const up = [], lo = [];
+  for (let i = 0; i <= n; i++) {
+    const b = i / n * Math.PI, x = (1 - Math.cos(b)) / 2;
+    const yt = 5 * t * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4);
+    let yc, dy;
+    if (x < p) { yc = m / (p * p) * (2 * p * x - x * x); dy = 2 * m / (p * p) * (p - x); }
+    else { yc = m / ((1 - p) ** 2) * (1 - 2 * p + 2 * p * x - x * x); dy = 2 * m / ((1 - p) ** 2) * (p - x); }
+    const th = Math.atan(dy);
+    up.push([(x - yt * Math.sin(th)) * chord, (yc + yt * Math.cos(th)) * chord]);
+    lo.push([(x + yt * Math.sin(th)) * chord, (yc - yt * Math.cos(th)) * chord]);
+  }
+  return up.concat(lo.reverse());
+}
+
+// place points given in (x right, y up) body coords, rotate nose-up by aoa (deg) about pivot
+function place(pts, cx, cy, aoa = 0, pivot = [0, 0]) {
+  const a = aoa * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  return pts.map(([x, y]) => {
+    const dx = x - pivot[0], dy = y - pivot[1];
+    return [cx + dx * c + dy * sn, cy - (-dx * sn + dy * c)];
+  });
+}
+
+function circlePts(r, n = 64) { const o = []; for (let i = 0; i < n; i++) { const t = i / n * 2 * Math.PI; o.push([r * Math.cos(t), r * Math.sin(t)]); } return o; }
+
+
+
+// ---------- setup ----------
+const W = 400, H = 160, CHORD = 72, NU = 0.012;
+const sim = makeSim(W, H); sim.nu = NU;
+const $ = id => document.getElementById(id);
+const st = { shape: 'wing', aoa: 8, mode: 'speed', smoke: true, paused: false, pen: 1, since: 0, sweeping: false };
+const CX = Math.round(W * 0.27), CY = H / 2;
+const CAR = [[0, 0.02], [0, 0.13], [0.05, 0.2], [0.26, 0.24], [0.4, 0.37], [0.68, 0.38], [0.86, 0.27], [1, 0.23], [1, 0.05], [0.95, 0]].map(([x, y]) => [x * 110, y * 110]);
+let drawn = new Uint8Array(sim.N);
+
+function bodyPts() {
+  if (st.shape === 'wing') return [place(naca(0.02, 0.4, 0.12, CHORD), CX - CHORD / 4, CY, st.aoa, [CHORD / 4, 0])];
+  if (st.shape === 'plate') return [place([[0, -2], [CHORD, -2], [CHORD, 2], [0, 2]], CX - CHORD / 4, CY, st.aoa, [CHORD / 4, 0])];
+  if (st.shape === 'ball') return [place(circlePts(15), CX, CY)];
+  if (st.shape === 'car') return [place(CAR, CX - 45, CY + 20)];
+  return [];
+}
+function applyShape() {
+  const old = sim.solid.slice();
+  sim.solid.fill(0);
+  if (st.shape === 'draw') sim.solid.set(drawn); else bodyPts().forEach(p => polyFill(sim, p));
+  for (let k = 0; k < sim.N; k++) if (old[k] && !sim.solid[k]) setEq(sim, k, 1, 0, 0);
+  st.since = 0; hist = []; ema = null;
+}
+
+// ---------- forces ----------
+let ema = null, hist = [];
+const q = () => 0.5 * sim.u0 * sim.u0 * (st.shape === 'ball' ? 30 : st.shape === 'car' ? 110 : CHORD);
+function fmt(v, d) { return isFinite(v) ? v.toFixed(d) : '–'; }
+function updateReadout() {
+  if (!ema) return;
+  const settled = st.since > 1500;
+  $('cl').textContent = settled ? fmt(ema.l / q(), 2) : '…';
+  $('cd').textContent = settled ? fmt(ema.d / q(), 2) : '…';
+  $('ld').textContent = settled ? fmt(ema.l / ema.d, 1) : '…';
+  $('sparkt').textContent = settled ? 'Lift over time' : 'Lift over time (settling…)';
+  const len = st.shape === 'ball' ? 30 : st.shape === 'car' ? 110 : CHORD;
+  $('re').textContent = Math.round(sim.u0 * len / NU);
+  const svg = $('spark'); if (hist.length < 2) { svg.innerHTML = ''; return; }
+  const mn = Math.min(...hist, 0), mx = Math.max(...hist, 0.01), sx = 400 / 199;
+  const y = v => 56 - (v - mn) / (mx - mn || 1) * 52;
+  svg.innerHTML = `<line x1="0" x2="400" y1="${y(0)}" y2="${y(0)}" stroke="#2c3644"/><polyline fill="none" stroke="#5fd6ff" stroke-width="2" vector-effect="non-scaling-stroke" points="${hist.map((v, i) => (i * sx).toFixed(1) + ',' + y(v).toFixed(1)).join(' ')}"/>`;
+}
+
+// ---------- rendering ----------
+const flow = $('flow'), smoke = $('smoke'), fctx = flow.getContext('2d'), sctx = smoke.getContext('2d');
+const off = document.createElement('canvas'); off.width = W; off.height = H;
+const octx = off.getContext('2d'), img = octx.createImageData(W, H), px = img.data;
+const SPEED = [[4, 6, 14], [14, 30, 70], [28, 70, 140], [50, 130, 200], [110, 210, 250], [240, 250, 255], [255, 95, 162]];
+function ramp(c, t) { t = Math.max(0, Math.min(0.9999, t)) * (c.length - 1); const i = t | 0, f = t - i, a = c[i], b = c[i + 1]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
+function diverge(t) { t = Math.max(-1, Math.min(1, t)); const a = Math.abs(t) ** 0.7; return t > 0 ? [10 + 245 * a, 10 + 85 * a, 20 + 142 * a] : [10 + 85 * a, 10 + 204 * a, 20 + 235 * a]; }
+function render() {
+  const { ux, uy, rho, solid } = sim, u0 = sim.u0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const k = y * W + x, o = k * 4; let c;
+    if (solid[k]) c = [205, 214, 226];
+    else if (st.mode === 'speed') c = ramp(SPEED, Math.hypot(ux[k], uy[k]) / (u0 * 2));
+    else if (st.mode === 'press') c = diverge((rho[k] - 1) / (u0 * u0 * 1.2));
+    else {
+      const xl = x > 0 ? k - 1 : k, xr = x < W - 1 ? k + 1 : k, yu = y > 0 ? k - W : k, yd = y < H - 1 ? k + W : k;
+      c = diverge(((uy[xr] - uy[xl]) - (ux[yd] - ux[yu])) / (u0 * 0.12));
+    }
+    px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  fctx.imageSmoothingEnabled = true;
+  fctx.drawImage(off, 0, 0, flow.width, flow.height);
+}
+
+// smoke: tracer particles carried by the flow
+const TR = 2600, tr = new Float32Array(TR * 3);
+function respawn(i) { tr[i * 3] = 1 + Math.random() * 3; tr[i * 3 + 1] = 6 + Math.floor(Math.random() * 25) * ((H - 12) / 24); tr[i * 3 + 2] = 0; }
+for (let i = 0; i < TR; i++) { respawn(i); tr[i * 3] = Math.random() * W; }
+function moveSmoke(n) {
+  const { ux, uy, solid } = sim;
+  for (let i = 0; i < TR; i++) {
+    let x = tr[i * 3], y = tr[i * 3 + 1];
+    const xi = x | 0, yi = y | 0;
+    if (xi < 0 || xi >= W - 1 || yi < 0 || yi >= H - 1 || solid[yi * W + xi] || tr[i * 3 + 2] > 4000) { respawn(i); continue; }
+    const fx = x - xi, fy = y - yi, k = yi * W + xi;
+    const vx = ux[k] * (1 - fx) * (1 - fy) + ux[k + 1] * fx * (1 - fy) + ux[k + W] * (1 - fx) * fy + ux[k + W + 1] * fx * fy;
+    const vy = uy[k] * (1 - fx) * (1 - fy) + uy[k + 1] * fx * (1 - fy) + uy[k + W] * (1 - fx) * fy + uy[k + W + 1] * fx * fy;
+    tr[i * 3] = x + vx * n; tr[i * 3 + 1] = y + vy * n; tr[i * 3 + 2] += n;
+  }
+}
+function drawSmoke() {
+  sctx.clearRect(0, 0, smoke.width, smoke.height);
+  if (!st.smoke) return;
+  const sx = smoke.width / W, sy = smoke.height / H, s = Math.max(1.2, sx * 0.55);
+  sctx.fillStyle = 'rgba(255,255,255,0.75)';
+  for (let i = 0; i < TR; i++) sctx.fillRect(tr[i * 3] * sx, tr[i * 3 + 1] * sy, s, s);
+}
+
+function resize() {
+  const r = $('tunnel').getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+  for (const c of [flow, smoke]) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); }
+}
+new ResizeObserver(resize).observe($('tunnel'));
+
+// ---------- main loop ----------
+let last = performance.now();
+function tick(now) {
+  if (!st.paused) {
+    const t0 = performance.now(); let n = 0;
+    const budget = st.sweeping ? 14 : 11;
+    while (performance.now() - t0 < budget && n < 40) {
+      step(sim); n++; st.since++;
+      const l = -sim.fy, d = sim.fx;
+      if (!ema) ema = { l, d }; else { ema.l += (l - ema.l) * 0.003; ema.d += (d - ema.d) * 0.003; }
+      if (st.since % 20 === 0) { hist.push(l / q()); if (hist.length > 200) hist.shift(); }
+      if (st.sweeping) sweepStep(l, d);
+    }
+    if (!isFinite(sim.rho[W * 20 + W / 2])) { sim.reset(); $('status').textContent = 'The flow went unstable at that speed, so it restarted.'; }
+    moveSmoke(n);
+  }
+  render(); drawSmoke();
+  if (now - last > 200) { updateReadout(); last = now; }
+  requestAnimationFrame(tick);
+}
+
+// ---------- controls ----------
+function setShape(s) {
+  st.shape = s;
+  document.querySelectorAll('#shapes .btn').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+  $('aoabox').style.display = s === 'wing' || s === 'plate' ? '' : 'none';
+  $('drawrow').classList.toggle('show', s === 'draw');
+  $('tunnel').classList.toggle('drawing', s === 'draw');
+  $('status').textContent = s === 'draw' ? 'Click and drag in the tunnel to draw a shape.' : '';
+  applyShape();
+}
+function setMode(m) { st.mode = m; document.querySelectorAll('#modes .btn').forEach(b => b.classList.toggle('on', b.dataset.m === m)); }
+function setAoa(a) { st.aoa = a; $('aoa').value = a; $('aoav').textContent = a + '°'; }
+document.querySelectorAll('#shapes .btn').forEach(b => b.addEventListener('click', () => setShape(b.dataset.s)));
+document.querySelectorAll('#modes .btn').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m)));
+$('aoa').addEventListener('input', e => { setAoa(+e.target.value); applyShape(); });
+$('spd').addEventListener('input', e => { sim.u0 = +e.target.value; $('spdv').textContent = Math.round(sim.u0 / 0.1 * 100) + '%'; st.since = 0; hist = []; });
+$('smokeOn').addEventListener('change', e => { st.smoke = e.target.checked; });
+$('pause').addEventListener('click', e => { st.paused = !st.paused; e.currentTarget.textContent = st.paused ? 'Play' : 'Pause'; });
+$('restart').addEventListener('click', () => { sim.reset(); applyShape(); });
+document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
+  const g = b.dataset.go;
+  if (g === 'ball') { setShape('ball'); setMode('curl'); }
+  else { setMode('speed'); setAoa(g === 'wing22' ? 22 : 8); setShape(g === 'plate' ? 'plate' : 'wing'); }
+  $('tunnel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}));
+
+// drawing
+$('pen').addEventListener('click', () => { st.pen = 1; $('pen').classList.add('on'); $('eraser').classList.remove('on'); });
+$('eraser').addEventListener('click', () => { st.pen = 0; $('eraser').classList.add('on'); $('pen').classList.remove('on'); });
+$('wipe').addEventListener('click', () => { drawn.fill(0); applyShape(); });
+let down = false;
+function paint(e) {
+  if (st.shape !== 'draw' || !down) return;
+  const r = smoke.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) {
+    const xx = Math.round(x + i), yy = Math.round(y + j);
+    if (i * i + j * j > 9 || xx < 2 || xx > W - 3 || yy < 2 || yy > H - 3) continue;
+    const k = yy * W + xx; drawn[k] = st.pen;
+    if (sim.solid[k] && !st.pen) setEq(sim, k, 1, 0, 0);
+    sim.solid[k] = st.pen;
+  }
+  st.since = 0;
+}
+smoke.addEventListener('pointerdown', e => { down = true; smoke.setPointerCapture(e.pointerId); paint(e); });
+smoke.addEventListener('pointermove', paint);
+smoke.addEventListener('pointerup', () => { down = false; });
+
+// ---------- experiment: sweep the angle ----------
+const ANGLES = [0, 4, 8, 12, 16, 20, 24, 28], SETTLE = 1800, MEASURE = 1200;
+let sw = null, results = [];
+function sweepStep(l, d) {
+  sw.n++;
+  if (sw.n > SETTLE) { sw.l += l; sw.d += d; }
+  const done = (sw.i + sw.n / (SETTLE + MEASURE)) / ANGLES.length;
+  $('progbar').style.width = (done * 100).toFixed(1) + '%';
+  if (sw.n >= SETTLE + MEASURE) {
+    const m = MEASURE, qq = 0.5 * sim.u0 * sim.u0 * CHORD;
+    results.push({ a: ANGLES[sw.i], cl: sw.l / m / qq, ld: sw.l / sw.d });
+    drawCharts();
+    sw.i++;
+    if (sw.i >= ANGLES.length) { st.sweeping = false; $('sweep').disabled = false; $('sweep').textContent = 'Run it again'; const best = results.reduce((a, b) => b.ld > a.ld ? b : a); $('sweept').textContent = `Done. The wing was most efficient at about ${best.a}°, where it made ${best.ld.toFixed(1)} times more lift than drag.`; enable(true); return; }
+    sw.n = 0; sw.l = 0; sw.d = 0; setAoa(ANGLES[sw.i]); applyShape();
+    $('sweept').textContent = `Measuring at ${ANGLES[sw.i]}°…`;
+  }
+}
+function enable(on) { document.querySelectorAll('#shapes .btn, [data-go], #aoa, #spd').forEach(b => b.disabled = !on); }
+$('sweep').addEventListener('click', () => {
+  results = []; drawCharts();
+  sim.u0 = 0.1; $('spd').value = 0.1; $('spdv').textContent = '100%';
+  setShape('wing'); setAoa(ANGLES[0]); applyShape();
+  sw = { i: 0, n: 0, l: 0, d: 0 }; st.sweeping = true; st.paused = false; $('pause').textContent = 'Pause';
+  $('sweep').disabled = true; enable(false);
+  $('sweept').textContent = `Measuring at ${ANGLES[0]}°…`;
+  $('tunnel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+function chart(svg, key, color, label) {
+  const w = svg.clientWidth || 400, h = 220, pl = 40, pb = 28, pt = 10, pr = 12;
+  const vals = results.map(r => r[key]), mx = Math.max(key === 'cl' ? 1.4 : 3, ...vals) * 1.1;
+  const X = a => pl + a / 28 * (w - pl - pr), Y = v => pt + (1 - Math.max(0, v) / mx) * (h - pt - pb);
+  let s = '';
+  for (let i = 0; i <= 4; i++) { const v = mx * i / 4; s += `<line x1="${pl}" x2="${w - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#222a36"/><text x="${pl - 6}" y="${Y(v) + 4}" fill="#9aa6b6" font-size="12" text-anchor="end">${v.toFixed(1)}</text>`; }
+  ANGLES.forEach(a => { s += `<text x="${X(a)}" y="${h - 8}" fill="#9aa6b6" font-size="12" text-anchor="middle">${a}°</text>`; });
+  if (results.length) {
+    s += `<polyline fill="none" stroke="${color}" stroke-width="2.5" points="${results.map(r => X(r.a) + ',' + Y(r[key])).join(' ')}"/>`;
+    results.forEach(r => { s += `<circle cx="${X(r.a)}" cy="${Y(r[key])}" r="4" fill="${color}"/>`; });
+    if (key === 'ld' && results.length > 2) { const b = results.reduce((a, c) => c.ld > a.ld ? c : a); s += `<text x="${X(b.a)}" y="${Y(b.ld) - 10}" fill="#e9edf3" font-size="13" text-anchor="middle">best</text>`; }
+  } else s += `<text x="${w / 2}" y="${h / 2}" fill="#9aa6b6" font-size="14" text-anchor="middle">${label}</text>`;
+  svg.innerHTML = s;
+}
+function drawCharts() { chart($('chartL'), 'cl', '#5fd6ff', 'Run the experiment to fill this in'); chart($('chartE'), 'ld', '#ff5fa2', 'Run the experiment to fill this in'); }
+const cro = new ResizeObserver(drawCharts); cro.observe($('chartL'));
+
+// ---------- start ----------
+setAoa(8); $('spdv').textContent = '100%';
+setShape('wing'); resize(); drawCharts();
+requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>
